@@ -17,13 +17,18 @@ from sync_core import (
 
 load_dotenv()
 
-app = FastAPI(title="Receptor Local Escala CX - Projeto 2")
+app = FastAPI(title="Receptor Escala CX - Nuvem")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 
 class PayloadPlanilha(BaseModel):
     nome_arquivo: str = "Escala CX - 2026.xlsx"
     conteudo_base64: str
+
+
+@app.get("/")
+def health_check():
+    return {"status": "online", "servico": "Escala CX Sync"}
 
 
 def processar_sincronizacao(caminho_xlsx: str):
