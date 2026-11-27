@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 from datetime import date, timedelta
 import openpyxl
 from dotenv import load_dotenv
@@ -13,7 +15,7 @@ load_dotenv()
 PASTA_BASE = os.path.dirname(os.path.abspath(__file__))
 ARQUIVO_CREDENTIALS = os.path.join(PASTA_BASE, "credentials.json")
 ARQUIVO_TOKEN = os.path.join(PASTA_BASE, "token.json")
-ARQUIVO_RECEBIDO = os.path.join(PASTA_BASE, "escala_recebida.xlsx")
+ARQUIVO_RECEBIDO = os.path.join(tempfile.gettempdir(), "escala_recebida.xlsx")
 
 NOME_COLABORADOR = os.getenv("NOME_COLABORADOR", "Alvaro Dos Santos Alves")
 NOME_AGENDA_GOOGLE = os.getenv("NOME_AGENDA_GOOGLE", "Escala de Trabalho")
@@ -98,7 +100,6 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
                 else:
                     mes_corrente += 1
 
-        # Única exceção: aba de Dezembro (12) pode incluir dias iniciais de Janeiro (1)
         excecao_dezembro_para_jan = (mes_alvo == 12 and mes_corrente == 1)
         if mes_corrente != mes_alvo and not excecao_dezembro_para_jan:
             if resultado:
@@ -141,17 +142,28 @@ def extrair_escala(caminho_xlsx: str, colaborador: str = NOME_COLABORADOR) -> di
 
 def conectar_google_calendar():
     creds = None
-    if os.path.exists(ARQUIVO_TOKEN):
+    token_env = os.getenv("GOOGLE_TOKEN_JSON", "").strip()
+    creds_env = os.getenv("GOOGLE_CREDENTIALS_JSON", "").strip()
+
+    if token_env:
+        creds = Credentials.from_authorized_user_info(json.loads(token_env), SCOPES)
+    elif os.path.exists(ARQUIVO_TOKEN):
         creds = Credentials.from_authorized_user_file(ARQUIVO_TOKEN, SCOPES)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
+            if not token_env:
+                with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
+                    token_file.write(creds.to_json())
         else:
-            flow = InstalledAppFlow.from_client_secrets_file(ARQUIVO_CREDENTIALS, SCOPES)
+            if creds_env:
+                flow = InstalledAppFlow.from_client_config(json.loads(creds_env), SCOPES)
+            else:
+                flow = InstalledAppFlow.from_client_secrets_file(ARQUIVO_CREDENTIALS, SCOPES)
             creds = flow.run_local_server(port=0)
-        with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
-            token_file.write(creds.to_json())
+            with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
+                token_file.write(creds.to_json())
 
     return build("calendar", "v3", credentials=creds)
 
