@@ -140,20 +140,32 @@ def extrair_escala(caminho_xlsx: str, colaborador: str = NOME_COLABORADOR) -> di
     return dados
 
 
-def conectar_google_calendar():
-    creds = None
+def _carregar_token_info(token_especifico=None) -> dict | None:
+    if isinstance(token_especifico, dict):
+        return token_especifico
+    if isinstance(token_especifico, str) and token_especifico.strip():
+        return json.loads(token_especifico.strip())
+
     token_env = os.getenv("GOOGLE_TOKEN_JSON", "").strip()
+    if token_env:
+        return json.loads(token_env)
+    return None
+
+
+def conectar_google_calendar(token_especifico=None):
+    creds = None
+    token_info = _carregar_token_info(token_especifico)
     creds_env = os.getenv("GOOGLE_CREDENTIALS_JSON", "").strip()
 
-    if token_env:
-        creds = Credentials.from_authorized_user_info(json.loads(token_env), SCOPES)
-    elif os.path.exists(ARQUIVO_TOKEN):
+    if token_info:
+        creds = Credentials.from_authorized_user_info(token_info, SCOPES)
+    elif token_especifico is None and os.path.exists(ARQUIVO_TOKEN):
         creds = Credentials.from_authorized_user_file(ARQUIVO_TOKEN, SCOPES)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
-            if not token_env:
+            if token_info is None and os.path.exists(ARQUIVO_TOKEN):
                 with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
                     token_file.write(creds.to_json())
         else:
@@ -162,13 +174,14 @@ def conectar_google_calendar():
             else:
                 flow = InstalledAppFlow.from_client_secrets_file(ARQUIVO_CREDENTIALS, SCOPES)
             creds = flow.run_local_server(port=0)
-            with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
-                token_file.write(creds.to_json())
+            if token_info is None:
+                with open(ARQUIVO_TOKEN, "w", encoding="utf-8") as token_file:
+                    token_file.write(creds.to_json())
 
     return build("calendar", "v3", credentials=creds)
 
 
-def obter_ou_criar_agenda(service, nome_agenda: str) -> str:
+def obter_ou_criar_agenda(service, nome_agenda: str, timezone: str = TIMEZONE) -> str:
     calendars = service.calendarList().list().execute().get("items", [])
     for cal in calendars:
         if cal.get("summary") == nome_agenda:
@@ -176,13 +189,13 @@ def obter_ou_criar_agenda(service, nome_agenda: str) -> str:
 
     criada = service.calendars().insert(body={
         "summary": nome_agenda,
-        "timeZone": TIMEZONE,
+        "timeZone": timezone,
         "description": "Escala sincronizada automaticamente da planilha CX.",
     }).execute()
     return criada["id"]
 
 
-def montar_corpo_evento(data_iso: str, info: dict) -> dict:
+def montar_corpo_evento(data_iso: str, info: dict, timezone: str = TIMEZONE) -> dict:
     status = info["status"].upper()
     horario = info["horario"]
 
@@ -211,15 +224,15 @@ def montar_corpo_evento(data_iso: str, info: dict) -> dict:
     return {
         "summary": f"Trabalho ({horario})",
         "description": f"Turno na escala: {info['status']} | Horário: {horario}",
-        "start": {"dateTime": f"{data_iso}T{hora_ini}:00", "timeZone": TIMEZONE},
-        "end": {"dateTime": f"{data_iso}T23:59:00", "timeZone": TIMEZONE},
+        "start": {"dateTime": f"{data_iso}T{hora_ini}:00", "timeZone": timezone},
+        "end": {"dateTime": f"{data_iso}T23:59:00", "timeZone": timezone},
         "colorId": "2",
         "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 60}]},
         "extendedProperties": {"private": {"origem": "escala_cx_sync", "data_ref": data_iso}},
     }
 
 
-def sincronizar_eventos(service, calendar_id: str, escala: dict):
+def sincronizar_eventos(service, calendar_id: str, escala: dict, timezone: str = TIMEZONE):
     if not escala:
         print("Nenhum dado encontrado na planilha para sincronizar.")
         return
@@ -251,7 +264,7 @@ def sincronizar_eventos(service, calendar_id: str, escala: dict):
 
     criados, atualizados = 0, 0
     for data_iso, info in escala.items():
-        corpo = montar_corpo_evento(data_iso, info)
+        corpo = montar_corpo_evento(data_iso, info, timezone=timezone)
         if data_iso in eventos_atuais:
             ev_antigo = eventos_atuais[data_iso]
             if (
@@ -269,6 +282,48 @@ def sincronizar_eventos(service, calendar_id: str, escala: dict):
             criados += 1
 
     print(f"Sincronização concluída! Criados: {criados} | Atualizados: {atualizados} | Removidos: {removidos}")
+
+
+def obter_lista_colaboradores() -> list[dict]:
+    raw_lista = os.getenv("COLABORADORES_JSON", "").strip()
+    if raw_lista:
+        parsed = json.loads(raw_lista)
+        if isinstance(parsed, list) and parsed:
+            return parsed
+
+    return [
+        {
+            "nome_planilha": NOME_COLABORADOR,
+            "nome_agenda": NOME_AGENDA_GOOGLE,
+            "timezone": TIMEZONE,
+            "token_json": None,
+        }
+    ]
+
+
+def sincronizar_todos_colaboradores(caminho_xlsx: str):
+    colaboradores = obter_lista_colaboradores()
+    for colab in colaboradores:
+        nome_planilha = (colab.get("nome_planilha") or "").strip()
+        nome_agenda = (colab.get("nome_agenda") or NOME_AGENDA_GOOGLE).strip()
+        timezone = (colab.get("timezone") or TIMEZONE).strip()
+        token_colab = colab.get("token_json")
+
+        if not nome_planilha:
+            print("Aviso: entrada de colaborador sem 'nome_planilha', pulando.")
+            continue
+
+        print(f"--- Processando colaborador: {nome_planilha} ---")
+        try:
+            escala = extrair_escala(caminho_xlsx, colaborador=nome_planilha)
+            print(f"[{nome_planilha}] Dias lidos na escala: {len(escala)}")
+            if not escala:
+                continue
+            servico = conectar_google_calendar(token_especifico=token_colab)
+            id_agenda = obter_ou_criar_agenda(servico, nome_agenda, timezone=timezone)
+            sincronizar_eventos(servico, id_agenda, escala, timezone=timezone)
+        except Exception as exc:
+            print(f"Erro ao sincronizar '{nome_planilha}': {exc}")
 
 
 def limpar_arquivo(caminho: str = ARQUIVO_RECEBIDO):
