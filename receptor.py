@@ -7,12 +7,8 @@ from dotenv import load_dotenv
 
 from sync_core import (
     ARQUIVO_RECEBIDO,
-    NOME_AGENDA_GOOGLE,
-    conectar_google_calendar,
-    extrair_escala,
     limpar_arquivo,
-    obter_ou_criar_agenda,
-    sincronizar_eventos,
+    sincronizar_todos_colaboradores,
 )
 
 load_dotenv()
@@ -33,11 +29,7 @@ def health_check():
 
 def processar_sincronizacao(caminho_xlsx: str):
     try:
-        escala = extrair_escala(caminho_xlsx)
-        print(f"Dias lidos na escala: {len(escala)}")
-        servico = conectar_google_calendar()
-        id_agenda = obter_ou_criar_agenda(servico, NOME_AGENDA_GOOGLE)
-        sincronizar_eventos(servico, id_agenda, escala)
+        sincronizar_todos_colaboradores(caminho_xlsx)
     finally:
         limpar_arquivo(caminho_xlsx)
 
