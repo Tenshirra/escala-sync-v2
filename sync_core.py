@@ -31,10 +31,6 @@ NOME_PARA_NUM = {v.lower(): k for k, v in MESES_PT.items()}
 
 
 def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COLABORADOR) -> dict:
-    """Retorna dicionário { 'YYYY-MM-DD': {'status': '18', 'horario': '18:00'} }.
-    Em regra, lê apenas o mes_alvo; a única exceção é Dezembro (12), que pode
-    incluir os primeiros dias de Janeiro (1) do ano seguinte.
-    """
     nome_aba = MESES_PT[mes_alvo]
     aba_encontrada = None
     for sheet in wb.sheetnames:
@@ -77,6 +73,7 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
     resultado = {}
     mes_corrente = mes_alvo
     ano_corrente = ano_alvo
+    viu_dia_31 = False
 
     for col in range(2, ws.max_column + 1):
         dia_num = ws.cell(row=linha_dias, column=col).value
@@ -84,35 +81,25 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             continue
         dia_int = int(dia_num)
 
-        mudou_pelo_cabecalho = False
         if linha_meses >= 1:
             cabecalho_mes = str(ws.cell(row=linha_meses, column=col).value or "").strip().lower()
             if cabecalho_mes in NOME_PARA_NUM:
                 novo_mes = NOME_PARA_NUM[cabecalho_mes]
                 if novo_mes != mes_corrente:
-                    if novo_mes < mes_corrente and mes_corrente == 12:
-                        ano_corrente += 1
+                    if mes_corrente == 12 and novo_mes == 1:
+                        ano_corrente = ano_alvo + 1
                     mes_corrente = novo_mes
-                    mudou_pelo_cabecalho = True
 
-        if not mudou_pelo_cabecalho and dia_int == 1 and resultado:
-            ultima_data = date.fromisoformat(max(resultado.keys()))
-            if ultima_data.day >= 25:
-                if mes_corrente == 12:
-                    mes_corrente = 1
-                    ano_corrente += 1
-                else:
-                    mes_corrente += 1
+        if mes_alvo == 12 and dia_int == 31:
+            viu_dia_31 = True
+        elif mes_alvo == 12 and viu_dia_31 and dia_int == 1 and mes_corrente == 12:
+            mes_corrente = 1
+            ano_corrente = ano_alvo + 1
 
-        # Única exceção: aba de Dezembro (12) pode incluir dias iniciais de Janeiro (1) do ano seguinte
-        excecao_dezembro_para_jan = (mes_alvo == 12 and mes_corrente == 1)
-
-        if mes_corrente != mes_alvo and not excecao_dezembro_para_jan:
+        if mes_corrente != mes_alvo and not (mes_alvo == 12 and mes_corrente == 1):
             if resultado:
                 break
             continue
-
-        ano_efetivo = (ano_alvo + 1) if (mes_alvo == 12 and mes_corrente == 1) else ano_corrente
 
         raw_val = ws.cell(row=linha_colab, column=col).value
         if raw_val is None or str(raw_val).strip() == "":
@@ -129,7 +116,7 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             horario_dia = "17:00 - 01:21"
 
         try:
-            data_iso = date(ano_efetivo, mes_corrente, dia_int).isoformat()
+            data_iso = date(ano_corrente, mes_corrente, dia_int).isoformat()
         except ValueError:
             continue
 
