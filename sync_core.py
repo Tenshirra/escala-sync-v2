@@ -31,6 +31,10 @@ NOME_PARA_NUM = {v.lower(): k for k, v in MESES_PT.items()}
 
 
 def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COLABORADOR) -> dict:
+    """Retorna dicionário { 'YYYY-MM-DD': {'status': '18', 'horario': '18:00'} }.
+    Em regra, lê apenas o mes_alvo; a única exceção é Dezembro (12), que pode
+    incluir os primeiros dias de Janeiro (1) do ano seguinte.
+    """
     nome_aba = MESES_PT[mes_alvo]
     aba_encontrada = None
     for sheet in wb.sheetnames:
@@ -86,10 +90,8 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             if cabecalho_mes in NOME_PARA_NUM:
                 novo_mes = NOME_PARA_NUM[cabecalho_mes]
                 if novo_mes != mes_corrente:
-                    if mes_corrente == 12 and novo_mes == 1:
+                    if novo_mes < mes_corrente and mes_corrente == 12:
                         ano_corrente += 1
-                    elif mes_corrente == 1 and novo_mes == 12:
-                        ano_corrente -= 1
                     mes_corrente = novo_mes
                     mudou_pelo_cabecalho = True
 
@@ -102,9 +104,15 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
                 else:
                     mes_corrente += 1
 
-        # Mantém apenas datas pertencentes ao mês/ano alvo desta leitura
-        if mes_corrente != mes_alvo or ano_corrente != ano_alvo:
+        # Única exceção: aba de Dezembro (12) pode incluir dias iniciais de Janeiro (1) do ano seguinte
+        excecao_dezembro_para_jan = (mes_alvo == 12 and mes_corrente == 1)
+
+        if mes_corrente != mes_alvo and not excecao_dezembro_para_jan:
+            if resultado:
+                break
             continue
+
+        ano_efetivo = (ano_alvo + 1) if (mes_alvo == 12 and mes_corrente == 1) else ano_corrente
 
         raw_val = ws.cell(row=linha_colab, column=col).value
         if raw_val is None or str(raw_val).strip() == "":
@@ -115,16 +123,20 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
         if horario_coluna_b:
             horario_dia = horario_coluna_b
         elif status.isdigit():
-            horario_dia = f"{int(status):02d}:00"
+            hora_num = int(status)
+            horario_dia = f"{hora_num:02d}:00"
         else:
             horario_dia = "17:00 - 01:21"
 
         try:
-            data_iso = date(ano_alvo, mes_alvo, dia_int).isoformat()
+            data_iso = date(ano_efetivo, mes_corrente, dia_int).isoformat()
         except ValueError:
             continue
 
-        resultado[data_iso] = {"status": status, "horario": horario_dia}
+        resultado[data_iso] = {
+            "status": status,
+            "horario": horario_dia,
+        }
 
     return resultado
 
@@ -137,7 +149,12 @@ def extrair_escala(caminho_xlsx: str, colaborador: str = NOME_COLABORADOR) -> di
     ano2 = ano1 + 1 if mes1 == 12 else ano1
 
     dados = ler_escala_aba(wb, mes1, ano1, colaborador)
-    dados.update(ler_escala_aba(wb, mes2, ano2, colaborador))
+    dados_prox = ler_escala_aba(wb, mes2, ano2, colaborador)
+
+    for data_iso, info in dados_prox.items():
+        if info and info.get("status"):
+            dados[data_iso] = info
+
     wb.close()
     return dados
 
@@ -236,7 +253,7 @@ def montar_corpo_evento(data_iso: str, info: dict, timezone: str = TIMEZONE) -> 
 
 def sincronizar_eventos(service, calendar_id: str, escala: dict, timezone: str = TIMEZONE):
     if not escala:
-        print("Nenhum dado encontrado na planilha para sincronizar.")
+        print("Nenhum dado encontrado na planilha para sincronizar. Remoção cancelada por segurança.")
         return
 
     datas_ordenadas = sorted(escala.keys())
@@ -255,10 +272,12 @@ def sincronizar_eventos(service, calendar_id: str, escala: dict, timezone: str =
 
     eventos_atuais = {}
     removidos = 0
+
     for ev in existentes_resp.get("items", []):
         data_ref = ev.get("extendedProperties", {}).get("private", {}).get("data_ref")
         if data_ref:
-            if data_ref not in escala:
+            # Só remove eventos ausentes se estiverem dentro do intervalo já lido na planilha
+            if data_ref not in escala and data_ref <= datas_ordenadas[-1]:
                 service.events().delete(calendarId=calendar_id, eventId=ev["id"]).execute()
                 removidos += 1
             else:
