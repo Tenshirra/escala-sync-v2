@@ -86,8 +86,10 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             if cabecalho_mes in NOME_PARA_NUM:
                 novo_mes = NOME_PARA_NUM[cabecalho_mes]
                 if novo_mes != mes_corrente:
-                    if novo_mes < mes_corrente and mes_corrente == 12:
+                    if mes_corrente == 12 and novo_mes == 1:
                         ano_corrente += 1
+                    elif mes_corrente == 1 and novo_mes == 12:
+                        ano_corrente -= 1
                     mes_corrente = novo_mes
                     mudou_pelo_cabecalho = True
 
@@ -100,13 +102,9 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
                 else:
                     mes_corrente += 1
 
-        excecao_dezembro_para_jan = (mes_alvo == 12 and mes_corrente == 1)
-        if mes_corrente != mes_alvo and not excecao_dezembro_para_jan:
-            if resultado:
-                break
+        # Mantém apenas datas pertencentes ao mês/ano alvo desta leitura
+        if mes_corrente != mes_alvo or ano_corrente != ano_alvo:
             continue
-
-        ano_efetivo = (ano_alvo + 1) if (mes_alvo == 12 and mes_corrente == 1) else ano_corrente
 
         raw_val = ws.cell(row=linha_colab, column=col).value
         if raw_val is None or str(raw_val).strip() == "":
@@ -121,7 +119,11 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
         else:
             horario_dia = "17:00 - 01:21"
 
-        data_iso = date(ano_efetivo, mes_corrente, dia_int).isoformat()
+        try:
+            data_iso = date(ano_alvo, mes_alvo, dia_int).isoformat()
+        except ValueError:
+            continue
+
         resultado[data_iso] = {"status": status, "horario": horario_dia}
 
     return resultado
