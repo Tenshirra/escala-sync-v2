@@ -31,10 +31,16 @@ NOME_PARA_NUM = {v.lower(): k for k, v in MESES_PT.items()}
 
 
 def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COLABORADOR) -> dict:
-    nome_aba = MESES_PT[mes_alvo]
+    """Retorna dicionário { 'YYYY-MM-DD': {'status': '18', 'horario': '18:00'} }.
+    Aceita abas como 'Janeiro' ou 'Janeiro - 2027', e na aba de Dezembro (12)
+    também pode incluir dias iniciais de Janeiro (1) do ano seguinte.
+    """
+    nome_aba = MESES_PT[mes_alvo].lower()
     aba_encontrada = None
+
     for sheet in wb.sheetnames:
-        if sheet.strip().lower() == nome_aba.lower():
+        nome_limpo = sheet.strip().lower()
+        if nome_limpo == nome_aba or nome_limpo.startswith(f"{nome_aba} ") or nome_limpo.startswith(f"{nome_aba}-"):
             aba_encontrada = wb[sheet]
             break
 
@@ -50,7 +56,7 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             break
 
     if not linha_colab:
-        print(f"Aviso: '{colaborador}' não encontrado na aba '{nome_aba}'.")
+        print(f"Aviso: '{colaborador}' não encontrado na aba '{ws.title}'.")
         return {}
 
     linha_dias = None
@@ -63,7 +69,7 @@ def ler_escala_aba(wb, mes_alvo: int, ano_alvo: int, colaborador: str = NOME_COL
             break
 
     if not linha_dias:
-        print(f"Aviso: cabeçalho de dias não encontrado na aba '{nome_aba}'.")
+        print(f"Aviso: cabeçalho de dias não encontrado na aba '{ws.title}'.")
         return {}
 
     valor_b = str(ws.cell(row=linha_colab, column=2).value or "").strip()
